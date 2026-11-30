@@ -29,8 +29,8 @@ result = {
     "performance": {
         "speedup": None,            # T_1 / T_n (filled by the results engine)
         "efficiency": None,         # speedup / workers (filled by the results engine)
-        "peak_memory_mb": None,     # filled by the monitoring engine
-        "cpu_percent_avg": None,    # filled by the monitoring engine
+        "peak_memory_mb": None,     # filled by the engines engine
+        "cpu_percent_avg": None,    # filled by the engines engine
     },
     "correctness": {
         "matches_sequential": None, # True | False
