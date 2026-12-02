@@ -177,17 +177,31 @@ def _round(s, make_future, costs, scheduling, load_balanced, prefetch):
 def _read(s, fut):
     tid = _tid(fut.key)
     s.outstanding.discard(fut)
+
     try:
         if fut.status == "cancelled":
             return False, None, tid, True
+
         if fut.status == "finished":
-            ok, payload = fut.result()
-            return ok, payload, tid, False
+            try:
+                ok, payload = fut.result()
+                return ok, payload, tid, False
+            except Exception as exc:
+                return False, {
+                    "task_id": tid,
+                    "error": repr(exc)
+                }, tid, False
+
         try:
-            err = repr(fut.exception())                    
+            err = repr(fut.exception())
         except Exception:
             err = fut.status
-        return False, {"task_id": tid, "error": err}, tid, False
+
+        return False, {
+            "task_id": tid,
+            "error": err
+        }, tid, False
+
     finally:
         fut.release()
 
@@ -233,19 +247,21 @@ def run_kmeans_distributed(X, k, workers=None, chunk_size=10_000, scheduling="dy
     with _Session(workers, scheduling, load_balanced, t0, events, progress_callback,
                   stop_event, kill_event, kill_after) as s:
         startup = s.ready_at
-
-        
-        ts = time.perf_counter()
-        chunk_futs = s.client.scatter(chunks, broadcast=True, hash=False)
-        scatter_time = time.perf_counter() - ts
-
+      
+   
         for it in range(1, max_iter + 1):
             base = (it - 1) * n_chunks
 
             def make_future(i, _base=base, _centers=centers, **place):
-                return s.client.submit(_kmeans_task, chunk_futs[i], _centers, _base + i,
-                                       key=f"{run_id}-{_base + i}", pure=False, **place)
-
+                return s.client.submit(
+                    _kmeans_task,
+                    chunks[i],
+                    _centers,
+                    _base + i,
+                    key=f"{run_id}-{_base + i}",
+                    pure=False,
+                    **place
+                )
             results, done_in_iter, failed_in_iter = [], 0, 0
             for fut in _round(s, make_future, costs, scheduling, load_balanced, prefetch):
                 ok, payload, tid, cancelled = _read(s, fut)
