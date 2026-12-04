@@ -28,6 +28,7 @@ def main():
             scheduling="dynamic",
             load_balanced=False,
             seed=42,
+            kill_after=0.2,
             repetition=1,
             progress_callback=monitor.progress_callback,
             stop_event=monitor.stop_event,
@@ -38,6 +39,23 @@ def main():
         print("Status:", result.get("status"))
         print("Completed Tasks:", result.get("completed_tasks"))
         print("Failed Tasks:", result.get("failed_tasks"))
+
+        print("\nFault Tolerance Events:")
+        for event in result.get("events", []):
+            if event.get("type") in (
+                "worker_killed",
+                "task_rescheduled",
+                "worker_lost",
+                "worker_joined"
+            ):
+                print(event)
+
+        print("\nFault Tolerance Summary:")
+        print(
+            result.get("params", {}).get(
+                "fault_tolerance", "Not available"
+            )
+        )
 
     finally:
         monitor.stop()

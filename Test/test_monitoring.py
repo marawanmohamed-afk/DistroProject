@@ -20,6 +20,10 @@ if __name__ == "__main__":
     X = rng.random((1000, 2))
 
     monitor = SystemMonitor(interval=1, callback=display_metrics)
+
+    # Separate user stop signal from worker-kill signal
+    stop_event = threading.Event()
+
     monitor.start()
 
     kill_timer = threading.Timer(
@@ -36,8 +40,11 @@ if __name__ == "__main__":
             chunk_size=50,
             max_iter=30,
             progress_callback=monitor.progress_callback,
+            stop_event=stop_event,
             kill_event=monitor.kill_event
         )
+
+        monitor.complete(result)
 
         print("\nFinal Result:")
         print("Status:", result["status"])
@@ -55,6 +62,9 @@ if __name__ == "__main__":
                 "task_failed"
             ):
                 print(event)
+
+        print("\nFault Tolerance Summary:")
+        print(result.get("params", {}).get("fault_tolerance", "Not available"))
 
         print("\nFinal Monitoring Metrics:")
         print(monitor.get_metrics())

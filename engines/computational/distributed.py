@@ -18,7 +18,7 @@ from engines.computational.multicore import _build_result, _emit, _mc_task
 
 
 def _kmeans_task(chunk, centers, task_id):
-    """Runs on a Dask worker. `chunk` is already stored there (scattered once)."""
+    """Runs a K-Means task on a Dask worker using the provided data chunk."""
     try:
         return True, km.process_chunk(chunk, centers, task_id)
     except Exception as exc:
@@ -174,13 +174,19 @@ def _round(s, make_future, costs, scheduling, load_balanced, prefetch):
         yield fut
 
 
-def _read(s, fut):
+def _read(s, fut, stop_event=None):
     tid = _tid(fut.key)
     s.outstanding.discard(fut)
 
     try:
         if fut.status == "cancelled":
-            return False, None, tid, True
+            if stop_event is not None and stop_event.is_set():
+                return False, None, tid, True
+
+            return False, {
+                "task_id": tid,
+                "error": "Future was cancelled unexpectedly"
+            }, tid, False
 
         if fut.status == "finished":
             try:
@@ -204,8 +210,6 @@ def _read(s, fut):
 
     finally:
         fut.release()
-
-
 def _failure_summary(events):
     killed = next((e for e in events if e["type"] == "worker_killed"), None)
     if not killed:
@@ -242,18 +246,26 @@ def run_kmeans_distributed(X, k, workers=None, chunk_size=10_000, scheduling="dy
     task_times, events = [], []
     completed = failed = iterations = 0
     status, sse, startup, scatter_time = "ok", None, 0.0, 0.0
+    replication_time = 0.0
+    task_creation_time = 0.0
+    computation_time = 0.0
+    combine_time = 0.0
 
     t0 = time.perf_counter()
     with _Session(workers, scheduling, load_balanced, t0, events, progress_callback,
                   stop_event, kill_event, kill_after) as s:
         startup = s.ready_at
-      
+        scatter_time = 0.0
+        replication_time = 0.0
    
         for it in range(1, max_iter + 1):
             base = (it - 1) * n_chunks
-
             def make_future(i, _base=base, _centers=centers, **place):
-                return s.client.submit(
+                nonlocal task_creation_time
+
+                creation_start = time.perf_counter()
+
+                future = s.client.submit(
                     _kmeans_task,
                     chunks[i],
                     _centers,
@@ -262,9 +274,14 @@ def run_kmeans_distributed(X, k, workers=None, chunk_size=10_000, scheduling="dy
                     pure=False,
                     **place
                 )
+
+                task_creation_time += time.perf_counter() - creation_start
+                return future
             results, done_in_iter, failed_in_iter = [], 0, 0
             for fut in _round(s, make_future, costs, scheduling, load_balanced, prefetch):
-                ok, payload, tid, cancelled = _read(s, fut)
+                computation_start = time.perf_counter()
+                ok, payload, tid, cancelled = _read(s, fut, stop_event)
+                computation_time += time.perf_counter() - computation_start
                 if cancelled or (stop_event is not None and stop_event.is_set()):
                     status = "stopped"
                     break
@@ -293,22 +310,41 @@ def run_kmeans_distributed(X, k, workers=None, chunk_size=10_000, scheduling="dy
 
             if status == "stopped":
                 break
-            if failed_in_iter:                                  
+            if failed_in_iter:
                 status = "failed"
                 break
 
-            results.sort(key=lambda r: r["task_info"]["task_id"])   
-            new_centers = km.update_centers([r["partial_sums"] for r in results],
-                                            [r["partial_counts"] for r in results], centers)
+            combine_start = time.perf_counter()
+
+            results.sort(key=lambda r: r["task_info"]["task_id"])
+
+            new_centers = km.update_centers(
+                [r["partial_sums"] for r in results],
+                [r["partial_counts"] for r in results],
+                centers
+            )
+
             sse = float(sum(r["partial_sse"] for r in results))
-            converged = km.has_converged(centers, new_centers, tol, data_var)
+
+            converged = km.has_converged(
+                centers, new_centers, tol, data_var
+            )
+
+            combine_time += time.perf_counter() - combine_start
+
             centers, iterations = new_centers, it
+
             _emit(progress_callback, event="iteration_done", algorithm="kmeans",
                   iteration=it, max_iter=max_iter, sse=sse, converged=converged)
-            if converged:
-                break
-        elapsed = time.perf_counter() - t0      
 
+            if converged:
+                break        
+        if status == "ok":
+            _emit(progress_callback, event="execution_completed",
+                  algorithm="kmeans", progress=1.0,
+                  completed_tasks=completed, failed_tasks=failed,
+                  active_workers=s.alive)       
+    elapsed = time.perf_counter() - t0
     events.sort(key=lambda e: e["t"])
     res = _build_result(
         algorithm="kmeans", status=status, workers=workers, chunk_size=chunk_size,
@@ -318,8 +354,13 @@ def run_kmeans_distributed(X, k, workers=None, chunk_size=10_000, scheduling="dy
         startup=startup,
         dataset={"n_samples": int(X.shape[0]), "n_features": int(X.shape[1]), "source": source},
         params={"k": k, "max_iter": max_iter, "tol": tol, "n_chunks": n_chunks,
-                "scatter_time": round(scatter_time, 4), "prefetch": prefetch,
-                **_failure_summary(events)},
+        "scatter_time": round(scatter_time, 4),
+        "replication_time": round(replication_time, 4),
+        "task_creation_time": round(task_creation_time, 4),
+        "computation_time": round(computation_time, 4),
+        "combine_time": round(combine_time, 4),
+        "prefetch": prefetch,
+        **_failure_summary(events)},
         stats={"inertia": sse, "centers": centers.tolist()} if status == "ok" else {},
     )
     res["execution_mode"] = "distributed"
@@ -340,7 +381,11 @@ def run_monte_carlo_distributed(n_sims, workers=None, chunk_size=100_000, schedu
     run_id = uuid.uuid4().hex[:6]
     partials, task_times, events = [], [], []
     failed, status, startup = 0, "ok", 0.0
-
+    scatter_time = 0.0
+    replication_time = 0.0
+    task_creation_time = 0.0
+    computation_time = 0.0
+    combine_time = 0.0
     wall0 = time.time()                                
     t0 = time.perf_counter()
     with _Session(workers, scheduling, load_balanced, t0, events, progress_callback,
@@ -348,10 +393,27 @@ def run_monte_carlo_distributed(n_sims, workers=None, chunk_size=100_000, schedu
         startup = s.ready_at
 
         def make_future(i, **place):
-            return s.client.submit(_mc_task, tasks[i], key=f"{run_id}-{i}", pure=False, **place)
+            nonlocal task_creation_time
+
+            creation_start = time.perf_counter()
+
+            future = s.client.submit(
+                _mc_task,
+                tasks[i],
+                key=f"{run_id}-{i}",
+                pure=False,
+                **place
+            )
+
+            task_creation_time += time.perf_counter() - creation_start
+            return future
 
         for fut in _round(s, make_future, costs, scheduling, load_balanced, prefetch):
-            ok, payload, tid, cancelled = _read(s, fut)
+            computation_start = time.perf_counter()
+
+            ok, payload, tid, cancelled = _read(s, fut, stop_event)
+
+            computation_time += time.perf_counter() - computation_start
             if cancelled or (stop_event is not None and stop_event.is_set()):
                 status = "stopped"
                 break
@@ -372,12 +434,22 @@ def run_monte_carlo_distributed(n_sims, workers=None, chunk_size=100_000, schedu
                   completed_tasks=len(partials), failed_tasks=failed, total_tasks=len(tasks),
                   active_workers=s.alive, elapsed=time.perf_counter() - t0,
                   progress=(len(partials) + failed) / len(tasks))
-        elapsed = time.perf_counter() - t0
 
+        if status == "ok" and failed == 0:
+            _emit(progress_callback, event="execution_completed",
+                  algorithm="monte_carlo", progress=1.0,
+                  completed_tasks=len(partials), failed_tasks=failed,
+                  active_workers=s.alive)
+
+        elapsed = time.perf_counter() - t0
+        
     if status == "ok" and failed:
         status = "failed"
+    combine_start = time.perf_counter()    
     partials.sort(key=lambda p: p["task_id"])
     stats = mc.combine(partials) if status == "ok" else {}
+    combine_time += time.perf_counter() - combine_start
+    elapsed = time.perf_counter() - t0
     events.sort(key=lambda e: e["t"])
 
     res = _build_result(
@@ -388,8 +460,16 @@ def run_monte_carlo_distributed(n_sims, workers=None, chunk_size=100_000, schedu
         startup=startup,
         dataset={"n_simulations": n_sims, "completed_simulations": sum(p["n"] for p in partials),
                  "n_assets": len(mc.WEIGHTS)},
-        params={"var_confidence": mc.CONFIDENCE, "worst_pct": mc.TAIL, "n_tasks": len(tasks),
-                "prefetch": prefetch, **_failure_summary(events)},
+        params={
+           "var_confidence": mc.CONFIDENCE,
+           "worst_pct": mc.TAIL,
+           "n_tasks": len(tasks),
+           "task_creation_time": round(task_creation_time, 4),
+           "computation_time": round(computation_time, 4),
+           "combine_time": round(combine_time, 4),
+           "prefetch": prefetch,
+           **_failure_summary(events)
+        },
         stats=stats,
     )
     res["execution_mode"] = "distributed"

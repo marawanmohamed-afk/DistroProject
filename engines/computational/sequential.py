@@ -11,7 +11,6 @@ Left as None on purpose (filled elsewhere):
   peak_memory_mb / cpu_percent_avg        -> engines/monitoring.py
 """
 import time
-
 import numpy as np
 
 from algorithms import kmeans as km
