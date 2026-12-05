@@ -591,3 +591,102 @@ def plot_worker_timeline(result):
     fig.tight_layout()
 
     return fig
+
+
+# ============================================================
+# 12. PLOT FUNCTIONS FOR PDF REPORT (save to file)
+# ============================================================
+
+def plot_time(results, save_path=None):
+    """
+    Plot execution time chart, optionally save to file.
+    Compatible with report.py interface.
+    """
+    fig = plot_execution_time(results)
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        plt.close(fig)
+        return save_path
+    return fig
+
+
+def plot_gantt(result, save_path=None):
+    """
+    Plot worker timeline (Gantt) chart, optionally save to file.
+    Compatible with report.py interface.
+    """
+    fig = plot_worker_timeline(result)
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        plt.close(fig)
+        return save_path
+    return fig
+
+
+def plot_worker_times(result, save_path=None):
+    """
+    Plot worker load balance chart (bar chart of worker times).
+    """
+    worker_times = result.get("worker_times", {})
+    
+    if not worker_times:
+        raise ValueError("No worker timing information available.")
+    
+    workers = list(worker_times.keys())
+    times = [worker_times[w] for w in workers]
+    
+    fig, ax = plt.subplots(figsize=(10, 5))
+    
+    bars = ax.bar(range(len(workers)), times, color='steelblue', alpha=0.7)
+    ax.set_xticks(range(len(workers)))
+    ax.set_xticklabels(workers, rotation=45, ha='right')
+    ax.set_ylabel("Active Time (seconds)")
+    ax.set_title(
+        f"Worker Load Balance - {result.get('algorithm', 'Unknown')} "
+        f"({result.get('execution_mode', 'Unknown')})"
+    )
+    ax.grid(axis="y", alpha=0.3)
+    
+    # Add value labels on bars
+    for bar, time_val in zip(bars, times):
+        ax.text(bar.get_x() + bar.get_width()/2, bar.get_height(),
+                f'{time_val:.2f}', ha='center', va='bottom', fontsize=9)
+    
+    fig.tight_layout()
+    
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        plt.close(fig)
+        return save_path
+    return fig
+
+
+def summarize(results):
+    """
+    Create summary table data for PDF report.
+    Returns list of dicts with flattened result data.
+    """
+    summary = []
+    
+    for r in results:
+        if r.get("status") != "ok":
+            continue
+            
+        perf = r.get("performance", {})
+        corr = r.get("correctness", {})
+        
+        summary.append({
+            "mode": r.get("execution_mode", "unknown"),
+            "workers": r.get("workers", 1),
+            "scheduling": r.get("scheduling", "N/A"),
+            "load_balanced": r.get("load_balanced", False),
+            "ok_runs": 1,
+            "time": r.get("execution_time"),
+            "speedup": perf.get("speedup"),
+            "efficiency": perf.get("efficiency"),
+            "peak_mem_mb": perf.get("peak_memory_mb"),
+            "cpu_avg": perf.get("cpu_percent_avg"),
+            "correct": corr.get("matches_sequential"),
+        })
+    
+    return summary
