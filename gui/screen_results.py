@@ -16,6 +16,7 @@ from PySide6.QtCore import Signal, Qt, QAbstractTableModel, QModelIndex, QSortFi
 from PySide6.QtGui import QFont, QColor, QBrush
 
 from gui.chart_widgets import ChartTabWidget, ChartWidget
+from gui.theme import get_system_fixed_font
 from engines.results import (
     plot_execution_time, plot_speedup, plot_efficiency, plot_worker_timeline,
     analyze_results, export_results_csv
@@ -146,36 +147,36 @@ class ResultsTableModel(QAbstractTableModel):
         return "N/A"
     
     def _format_color(self, result: Dict[str, Any], key: str) -> QBrush:
-        """Color code certain columns."""
+        """Color code certain columns using theme semantic colors."""
         if key == "status":
             status = result.get("status", "")
             if status == "ok":
-                return QBrush(QColor("#27ae60"))
+                return QBrush(QColor("#27ae60"))      # success
             elif status == "failed":
-                return QBrush(QColor("#c0392b"))
+                return QBrush(QColor("#c0392b"))      # danger
             elif status == "stopped":
-                return QBrush(QColor("#e67e22"))
+                return QBrush(QColor("#e67e22"))      # warning
         
         elif key == "correct":
             corr = result.get("correctness", {})
             matches = corr.get("matches_sequential")
             if matches is True:
-                return QBrush(QColor("#27ae60"))
+                return QBrush(QColor("#27ae60"))      # success
             elif matches is False:
-                return QBrush(QColor("#c0392b"))
+                return QBrush(QColor("#c0392b"))      # danger
         
         elif key == "speedup":
             perf = result.get("performance", {})
             s = perf.get("speedup")
             if s is not None:
                 if s >= 1.5:
-                    return QBrush(QColor("#27ae60"))
+                    return QBrush(QColor("#27ae60"))      # success
                 elif s >= 1.0:
-                    return QBrush(QColor("#2980b9"))
+                    return QBrush(QColor("#2980b9"))      # info
                 else:
-                    return QBrush(QColor("#c0392b"))
+                    return QBrush(QColor("#c0392b"))      # danger
         
-        return QBrush(QColor("#000000"))
+        return QBrush(QColor("#212529"))  # text
     
     def add_result(self, result: Dict[str, Any]):
         """Add a new result row."""
@@ -216,15 +217,19 @@ class ResultsScreen(QWidget):
         # Header
         header_layout = QHBoxLayout()
         
+        self.back_btn = QPushButton("Back to Config")
+        self.back_btn.setMinimumHeight(36)
+        self.back_btn.clicked.connect(self.back_requested.emit)
+        header_layout.addWidget(self.back_btn)
+        
         title = QLabel("Results")
-        title.setFont(QFont("", 16, QFont.Bold))
-        title.setStyleSheet("color: #2b3a55;")
+        title.setProperty("role", "heading")
         header_layout.addWidget(title)
         
         header_layout.addStretch()
         
         self.summary_label = QLabel("No results yet")
-        self.summary_label.setStyleSheet("color: #666;")
+        self.summary_label.setProperty("role", "muted")
         header_layout.addWidget(self.summary_label)
         
         main_layout.addLayout(header_layout)
@@ -266,9 +271,15 @@ class ResultsScreen(QWidget):
         self.efficiency_chart = ChartWidget(show_toolbar=True)
         self.chart_tabs.addTab(self.efficiency_chart, "Efficiency")
         
-        # Chart 4: Worker Timeline
+        # Chart 4: Worker Timeline - wrapped in QScrollArea (vertical first)
         self.timeline_chart = ChartWidget(show_toolbar=True)
-        self.chart_tabs.addTab(self.timeline_chart, "Worker Timeline")
+        from PySide6.QtWidgets import QScrollArea
+        timeline_scroll = QScrollArea()
+        timeline_scroll.setWidgetResizable(True)
+        timeline_scroll.setWidget(self.timeline_chart)
+        timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.chart_tabs.addTab(timeline_scroll, "Worker Timeline")
         
         return widget
     
@@ -317,71 +328,55 @@ class ResultsScreen(QWidget):
         
         # Export group
         export_group = QGroupBox("Export Results")
-        export_group.setFont(QFont("", 11, QFont.Bold))
-        export_layout = QVBoxLayout(export_group)
+        export_layout = QFormLayout(export_group)
         export_layout.setSpacing(12)
+        export_layout.setLabelAlignment(Qt.AlignRight)
         
         # Export CSV
-        csv_layout = QHBoxLayout()
         self.export_csv_btn = QPushButton("Export CSV")
         self.export_csv_btn.setMinimumHeight(40)
         self.export_csv_btn.setMinimumWidth(180)
         self.export_csv_btn.setToolTip("Export all results to CSV file")
-        csv_layout.addWidget(self.export_csv_btn)
+        self.export_csv_btn.setEnabled(False)
+        export_layout.addRow("Export CSV:", self.export_csv_btn)
         
         csv_desc = QLabel("Exports all result fields as CSV (nested objects as JSON strings)")
-        csv_desc.setStyleSheet("color: #666;")
-        csv_layout.addWidget(csv_desc)
-        csv_layout.addStretch()
-        export_layout.addLayout(csv_layout)
+        csv_desc.setProperty("role", "muted")
+        export_layout.addRow("", csv_desc)
         
         # Export JSON
-        json_layout = QHBoxLayout()
         self.export_json_btn = QPushButton("Export JSON")
         self.export_json_btn.setMinimumHeight(40)
         self.export_json_btn.setMinimumWidth(180)
         self.export_json_btn.setToolTip("Export all results as JSON file")
-        json_layout.addWidget(self.export_json_btn)
+        self.export_json_btn.setEnabled(False)
+        export_layout.addRow("Export JSON:", self.export_json_btn)
         
         json_desc = QLabel("Exports complete result dictionaries as formatted JSON")
-        json_desc.setStyleSheet("color: #666;")
-        json_layout.addWidget(json_desc)
-        json_layout.addStretch()
-        export_layout.addLayout(json_layout)
+        json_desc.setProperty("role", "muted")
+        export_layout.addRow("", json_desc)
         
         # Export PDF Report
-        pdf_layout = QHBoxLayout()
         self.export_pdf_btn = QPushButton("Export PDF Report")
         self.export_pdf_btn.setMinimumHeight(40)
         self.export_pdf_btn.setMinimumWidth(180)
         self.export_pdf_btn.setToolTip("Generate full PDF performance report")
-        self.export_pdf_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2b3a55;
-                color: white;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 8px 24px;
-            }
-            QPushButton:hover { background-color: #3a4f7a; }
-            QPushButton:disabled { background-color: #6a7a9a; }
-        """)
-        pdf_layout.addWidget(self.export_pdf_btn)
+        self.export_pdf_btn.setEnabled(False)
+        self.export_pdf_btn.setProperty("role", "primary")
+        export_layout.addRow("Export PDF:", self.export_pdf_btn)
         
         pdf_desc = QLabel("Generates formatted PDF report with charts, tables, and analysis")
-        pdf_desc.setStyleSheet("color: #666;")
-        pdf_layout.addWidget(pdf_desc)
-        pdf_layout.addStretch()
-        export_layout.addLayout(pdf_layout)
+        pdf_desc.setProperty("role", "muted")
+        export_layout.addRow("", pdf_desc)
         
         layout.addWidget(export_group)
         
         # Current config display
         config_group = QGroupBox("Current Run Configuration")
-        config_group.setFont(QFont("", 11, QFont.Bold))
         self.config_layout = QFormLayout(config_group)
         
         self.config_labels = {}
+        fixed_font = get_system_fixed_font()
         for key, label in [
             ("algorithm", "Algorithm"),
             ("execution_modes", "Modes"),
@@ -393,7 +388,7 @@ class ResultsScreen(QWidget):
             ("seed", "Seed"),
         ]:
             lbl = QLabel("-")
-            lbl.setFont(QFont("Consolas", 10))
+            lbl.setFont(fixed_font)
             self.config_labels[key] = lbl
             self.config_layout.addRow(f"{label}:", lbl)
         

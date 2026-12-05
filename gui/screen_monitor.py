@@ -11,40 +11,39 @@ from PySide6.QtWidgets import (
     QSplitter, QFrame, QSizePolicy
 )
 from PySide6.QtCore import Signal, Slot, Qt, QTimer
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QFontDatabase
+
+from gui.theme import get_system_fixed_font
 
 
 class MetricLabel(QLabel):
     """Label that displays a metric with value and unit."""
     
-    def __init__(self, title: str, unit: str = "", parent=None):
+    def __init__(self, title: str, unit: str = "", parent=None, format_spec: str = ".2f"):
         super().__init__(parent)
         self.title = title
         self.unit = unit
         self.value = 0.0
+        self.format_spec = format_spec
         self._update_text()
         
-        self.setFont(QFont("Consolas", 11))
+        self.setObjectName("MetricLabel")
+        self.setFont(get_system_fixed_font())
         self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.setMinimumWidth(120)
-        self.setStyleSheet("""
-            QLabel {
-                background-color: #f5f5f5;
-                border: 1px solid #ddd;
-                border-radius: 4px;
-                padding: 4px 8px;
-            }
-        """)
     
     def set_value(self, value: float):
         self.value = value
         self._update_text()
     
     def _update_text(self):
+        val = self.value
+        if self.format_spec == "d":
+            val = int(val)
         if self.unit:
-            self.setText(f"{self.value:.2f} {self.unit}")
+            self.setText(f"{val:{self.format_spec}} {self.unit}")
         else:
-            self.setText(f"{self.value:.2f}")
+            self.setText(f"{val:{self.format_spec}}")
 
 
 class MonitorScreen(QWidget):
@@ -77,15 +76,10 @@ class MonitorScreen(QWidget):
         header_layout = QHBoxLayout()
         
         self.mode_label = QLabel("Ready")
-        self.mode_label.setFont(QFont("", 14, QFont.Bold))
-        self.mode_label.setStyleSheet("color: #2b3a55;")
+        self.mode_label.setProperty("role", "heading")
         header_layout.addWidget(self.mode_label)
         
         header_layout.addStretch()
-        
-        self.progress_label = QLabel("Progress: 0%")
-        self.progress_label.setFont(QFont("", 11))
-        header_layout.addWidget(self.progress_label)
         
         main_layout.addLayout(header_layout)
         
@@ -109,33 +103,13 @@ class MonitorScreen(QWidget):
         
         self.stop_btn = QPushButton("Stop Experiment")
         self.stop_btn.setMinimumHeight(36)
-        self.stop_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #c0392b;
-                color: white;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 6px 16px;
-            }
-            QPushButton:hover { background-color: #e74c3c; }
-            QPushButton:disabled { background-color: #bdc3c7; }
-        """)
+        self.stop_btn.setProperty("role", "destructive")
         button_layout.addWidget(self.stop_btn)
         
         self.kill_worker_btn = QPushButton("Kill Worker (Distributed)")
         self.kill_worker_btn.setMinimumHeight(36)
         self.kill_worker_btn.setEnabled(False)
-        self.kill_worker_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #e67e22;
-                color: white;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 6px 16px;
-            }
-            QPushButton:hover { background-color: #f39c12; }
-            QPushButton:disabled { background-color: #bdc3c7; }
-        """)
+        self.kill_worker_btn.setProperty("role", "warning")
         button_layout.addWidget(self.kill_worker_btn)
         
         self.back_btn = QPushButton("Back to Config")
@@ -165,7 +139,7 @@ class MonitorScreen(QWidget):
         
         self.iteration_label = QLabel("Waiting to start...")
         self.iteration_label.setAlignment(Qt.AlignCenter)
-        self.iteration_label.setStyleSheet("color: #666; font-style: italic;")
+        self.iteration_label.setProperty("role", "muted")
         progress_layout.addWidget(self.iteration_label)
         
         layout.addWidget(progress_group)
@@ -176,26 +150,26 @@ class MonitorScreen(QWidget):
         
         self.cpu_current = MetricLabel("CPU Current", "%")
         self.cpu_avg = MetricLabel("CPU Average", "%")
-        sys_layout.addRow("Current:", self.cpu_current)
-        sys_layout.addRow("Average:", self.cpu_avg)
+        sys_layout.addRow("CPU Current (%):", self.cpu_current)
+        sys_layout.addRow("CPU Average (%):", self.cpu_avg)
         
         self.ram_percent = MetricLabel("RAM Usage", "%")
         self.ram_used = MetricLabel("RAM Used", "MB")
         self.ram_peak = MetricLabel("Peak RAM", "MB")
-        sys_layout.addRow("Usage:", self.ram_percent)
-        sys_layout.addRow("Used:", self.ram_used)
-        sys_layout.addRow("Peak:", self.ram_peak)
+        sys_layout.addRow("RAM Usage (%):", self.ram_percent)
+        sys_layout.addRow("RAM Used (MB):", self.ram_used)
+        sys_layout.addRow("Peak RAM (MB):", self.ram_peak)
         
         layout.addWidget(sys_group)
         
         # Worker/Task metrics
-        worker_group = QGroupBox("Workers & Tasks")
+        worker_group = QGroupBox("Workers && Tasks")
         worker_layout = QFormLayout(worker_group)
         
-        self.active_workers = MetricLabel("Active Workers", "")
-        self.completed_tasks = MetricLabel("Completed Tasks", "")
-        self.failed_tasks = MetricLabel("Failed Tasks", "")
-        self.total_tasks = MetricLabel("Total Tasks", "")
+        self.active_workers = MetricLabel("Active Workers", "", format_spec="d")
+        self.completed_tasks = MetricLabel("Completed Tasks", "", format_spec="d")
+        self.failed_tasks = MetricLabel("Failed Tasks", "", format_spec="d")
+        self.total_tasks = MetricLabel("Total Tasks", "", format_spec="d")
         
         worker_layout.addRow("Active:", self.active_workers)
         worker_layout.addRow("Completed:", self.completed_tasks)
@@ -209,9 +183,11 @@ class MonitorScreen(QWidget):
         time_layout = QFormLayout(time_group)
         
         self.elapsed_label = QLabel("00:00:00")
-        self.elapsed_label.setFont(QFont("Consolas", 14, QFont.Bold))
+        elapsed_font = get_system_fixed_font()
+        elapsed_font.setPointSize(14)
+        elapsed_font.setBold(True)
+        self.elapsed_label.setFont(elapsed_font)
         self.elapsed_label.setAlignment(Qt.AlignRight)
-        self.elapsed_label.setStyleSheet("color: #2b3a55;")
         time_layout.addRow("Elapsed:", self.elapsed_label)
         
         layout.addWidget(time_group)
@@ -226,8 +202,8 @@ class MonitorScreen(QWidget):
         layout.setSpacing(10)
         
         # Current iteration details
-        iter_group = QGroupBox("Current Iteration")
-        iter_layout = QFormLayout(iter_group)
+        self.iter_group = QGroupBox("Current Iteration")
+        iter_layout = QFormLayout(self.iter_group)
         
         self.current_iter = QLabel("-")
         self.max_iter = QLabel("-")
@@ -243,24 +219,18 @@ class MonitorScreen(QWidget):
         iter_layout.addRow("SSE (Inertia):", self.sse_label)
         iter_layout.addRow("Converged:", self.converged_label)
         
-        layout.addWidget(iter_group)
+        layout.addWidget(self.iter_group)
         
         # Events log
         events_group = QGroupBox("Events Log")
         events_layout = QVBoxLayout(events_group)
         
         self.events_list = QListWidget()
-        self.events_list.setFont(QFont("Consolas", 9))
+        events_font = get_system_fixed_font()
+        events_font.setPointSize(9)
+        self.events_list.setFont(events_font)
         self.events_list.setAlternatingRowColors(True)
-        self.events_list.setStyleSheet("""
-            QListWidget {
-                background-color: #fafafa;
-                border: 1px solid #ddd;
-                border-radius: 4px;
-            }
-            QListWidget::item { padding: 4px; }
-            QListWidget::item:alternate { background-color: #f0f0f0; }
-        """)
+        self.events_list.setObjectName("events_list")
         events_layout.addWidget(self.events_list)
         
         layout.addWidget(events_group, 1)
@@ -273,15 +243,21 @@ class MonitorScreen(QWidget):
         self.kill_worker_btn.clicked.connect(self.kill_worker_requested.emit)
         self.back_btn.clicked.connect(self.back_requested.emit)
     
-    def start_monitoring(self, modes: List[str]):
+    def start_monitoring(self, modes: List[str], algorithm: str = "kmeans"):
         """Start monitoring for a new experiment run."""
         self.total_modes = len(modes)
         self.mode_index = 0
         self.current_mode = modes[0] if modes else ""
+        self.current_algorithm = algorithm
         self.start_time = time.time()
         
         self._reset_metrics()
         self._update_mode_display()
+        
+        # Hide iteration group for Monte Carlo (no iterations)
+        is_kmeans = (algorithm == "kmeans")
+        self.iter_group.setVisible(is_kmeans)
+        
         self.elapsed_timer.start(1000)  # Update every second
         
         self.stop_btn.setEnabled(True)
@@ -313,7 +289,6 @@ class MonitorScreen(QWidget):
     def _reset_metrics(self):
         """Reset all metrics to zero."""
         self.progress_bar.setValue(0)
-        self.progress_label.setText("Progress: 0%")
         self.iteration_label.setText("Initializing...")
         
         self.cpu_current.set_value(0)
@@ -339,7 +314,6 @@ class MonitorScreen(QWidget):
     def _reset_mode_metrics(self):
         """Reset metrics for new mode (keep elapsed time)."""
         self.progress_bar.setValue(0)
-        self.progress_label.setText("Progress: 0%")
         self.iteration_label.setText("Starting...")
         
         self.completed_tasks.set_value(0)
@@ -356,10 +330,9 @@ class MonitorScreen(QWidget):
     @Slot(dict)
     def update_metrics(self, metrics: Dict[str, Any]):
         """Update all metrics from SystemMonitor data."""
-        # Progress
+        # Progress (only progress bar, not duplicate label in header)
         progress = metrics.get("progress", 0)
         self.progress_bar.setValue(int(progress * 100))
-        self.progress_label.setText(f"Progress: {progress * 100:.1f}%")
         
         # CPU
         self.cpu_current.set_value(metrics.get("cpu_percent", 0))
@@ -400,11 +373,12 @@ class MonitorScreen(QWidget):
         if current_event:
             self._add_event(current_event, metrics)
         
-        # Enable kill worker button for distributed mode
-        if self.current_mode == "distributed" and metrics.get("active_workers", 0) >= 2:
-            self.kill_worker_btn.setEnabled(True)
-        else:
-            self.kill_worker_btn.setEnabled(False)
+        # Enable kill worker button for distributed mode (only change if value differs)
+        should_enable = (
+            self.current_mode == "distributed" and metrics.get("active_workers", 0) >= 2
+        )
+        if self.kill_worker_btn.isEnabled() != should_enable:
+            self.kill_worker_btn.setEnabled(should_enable)
     
     def _add_event(self, event_type: str, metrics: Dict[str, Any] = None):
         """Add event to log with timestamp."""
@@ -414,46 +388,52 @@ class MonitorScreen(QWidget):
         seconds = int(elapsed % 60)
         timestamp = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
         
-        # Format event message
-        msg = f"[{timestamp}] {event_type}"
+        # Format event message - human readable
+        if event_type == "task_done":
+            algo = metrics.get("algorithm", "")
+            if algo == "kmeans":
+                msg = f"Task completed (Iteration {metrics.get('iteration', '?')}/{metrics.get('max_iter', '?')}, Chunk {metrics.get('chunks_done', '?')}/{metrics.get('n_chunks', '?')})"
+            else:
+                msg = f"Task completed (Tasks {metrics.get('completed_tasks', '?')}/{metrics.get('total_tasks', '?')})"
+        elif event_type == "iteration_done":
+            msg = f"Iteration completed (SSE: {metrics.get('sse', 0):.2f}, Converged: {metrics.get('converged', False)})"
+        elif event_type == "worker_killed":
+            msg = f"Worker killed (Worker: {metrics.get('worker_id', '?')}, Tasks in flight: {metrics.get('tasks_in_flight', [])})"
+        elif event_type == "worker_lost":
+            msg = f"Worker lost (Worker: {metrics.get('worker_id', '?')}, Detection delay: {metrics.get('detected_after', '?')}s)"
+        elif event_type == "task_rescheduled":
+            msg = f"Task rescheduled (Task {metrics.get('task_id', '?')} moved from {metrics.get('from_worker', '?')} to {metrics.get('to_worker', '?')})"
+        elif event_type == "execution_completed":
+            msg = f"Execution completed (Completed: {metrics.get('completed_tasks', '?')}, Failed: {metrics.get('failed_tasks', '?')})"
+        else:
+            msg = event_type
         
-        if metrics:
-            if event_type == "task_done":
-                algo = metrics.get("algorithm", "")
-                if algo == "kmeans":
-                    msg += f" | Iter {metrics.get('iteration', '?')}/{metrics.get('max_iter', '?')} | Chunk {metrics.get('chunks_done', '?')}/{metrics.get('n_chunks', '?')}"
-                else:
-                    msg += f" | Tasks {metrics.get('completed_tasks', '?')}/{metrics.get('total_tasks', '?')}"
-            elif event_type == "iteration_done":
-                msg += f" | SSE: {metrics.get('sse', 0):.2f} | Converged: {metrics.get('converged', False)}"
-            elif event_type == "worker_killed":
-                msg += f" | Worker: {metrics.get('worker_id', '?')} | Tasks in flight: {metrics.get('tasks_in_flight', [])}"
-            elif event_type == "worker_lost":
-                msg += f" | Worker: {metrics.get('worker_id', '?')} | Detection delay: {metrics.get('detected_after', '?')}s"
-            elif event_type == "task_rescheduled":
-                msg += f" | Task {metrics.get('task_id', '?')} moved from {metrics.get('from_worker', '?')} to {metrics.get('to_worker', '?')}"
-            elif event_type == "execution_completed":
-                msg += f" | Completed: {metrics.get('completed_tasks', '?')} | Failed: {metrics.get('failed_tasks', '?')}"
+        msg = f"[{timestamp}] {msg}"
         
         item = QListWidgetItem(msg)
         
-        # Color code events
+        # Color code events using theme semantic colors (via foreground role)
         if "killed" in event_type or "lost" in event_type or "failed" in event_type:
-            item.setForeground(QColor("#c0392b"))
+            item.setForeground(QColor("#c0392b"))  # danger
         elif "rescheduled" in event_type or "joined" in event_type:
-            item.setForeground(QColor("#27ae60"))
+            item.setForeground(QColor("#27ae60"))  # success
         elif "completed" in event_type:
-            item.setForeground(QColor("#2980b9"))
+            item.setForeground(QColor("#2980b9"))  # info
         
         self.events_list.addItem(item)
+        
+        # Cap at 500 items
+        if self.events_list.count() > 500:
+            self.events_list.takeItem(0)
+        
         self.events_list.scrollToBottom()
     
     def experiment_completed(self, results: List[Dict[str, Any]]):
         """Called when all modes complete."""
         self.elapsed_timer.stop()
         self.progress_bar.setValue(100)
-        self.progress_label.setText("Progress: 100%")
         self.iteration_label.setText("All modes completed")
+        self.mode_label.setText("Completed")
         
         self._add_event("All modes completed")
         
@@ -465,6 +445,7 @@ class MonitorScreen(QWidget):
         """Called when user stops experiment."""
         self.elapsed_timer.stop()
         self.iteration_label.setText("Stopped by user")
+        self.mode_label.setText("Stopped")
         self._add_event("Experiment stopped by user")
         
         self.stop_btn.setEnabled(False)
@@ -475,6 +456,7 @@ class MonitorScreen(QWidget):
         """Called when experiment fails."""
         self.elapsed_timer.stop()
         self.iteration_label.setText(f"Error: {error}")
+        self.mode_label.setText(f"Error: {error}")
         self._add_event(f"ERROR: {error}")
         
         self.stop_btn.setEnabled(False)

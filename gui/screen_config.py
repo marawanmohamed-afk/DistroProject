@@ -44,7 +44,7 @@ class ConfigScreen(QWidget):
         self.form_layout.setAlignment(Qt.AlignTop)
         
         scroll.setWidget(form_widget)
-        main_layout.addWidget(scroll)
+        main_layout.addWidget(scroll, 1)
         
         # ===== Algorithm Selection =====
         self.algorithm_group = self._create_algorithm_group()
@@ -70,29 +70,17 @@ class ConfigScreen(QWidget):
         self.run_group = self._create_run_group()
         self.form_layout.addWidget(self.run_group)
         
-        # ===== Action Buttons =====
+        # ===== Action Buttons (footer outside scroll) =====
         self.button_layout = QHBoxLayout()
         self.button_layout.addStretch()
         
         self.start_btn = QPushButton("Start Experiment")
         self.start_btn.setMinimumHeight(40)
         self.start_btn.setMinimumWidth(180)
-        self.start_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2b3a55;
-                color: white;
-                font-weight: bold;
-                font-size: 14px;
-                border-radius: 6px;
-                padding: 8px 24px;
-            }
-            QPushButton:hover { background-color: #3a4f7a; }
-            QPushButton:pressed { background-color: #1e2d44; }
-            QPushButton:disabled { background-color: #6a7a9a; }
-        """)
+        self.start_btn.setProperty("role", "primary")
         self.button_layout.addWidget(self.start_btn)
         
-        self.form_layout.addLayout(self.button_layout)
+        main_layout.addLayout(self.button_layout)
         
         # Initialize parallel params state after all widgets created
         self._update_parallel_enabled()
@@ -100,7 +88,6 @@ class ConfigScreen(QWidget):
     def _create_algorithm_group(self) -> QGroupBox:
         """Create algorithm selection group."""
         group = QGroupBox("Algorithm")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QFormLayout(group)
         
         self.algorithm_combo = QComboBox()
@@ -113,7 +100,6 @@ class ConfigScreen(QWidget):
     def _create_dataset_group(self) -> QGroupBox:
         """Create dataset configuration group (K-Means)."""
         group = QGroupBox("Dataset (K-Means)")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QFormLayout(group)
         
         # Source selection
@@ -188,7 +174,6 @@ class ConfigScreen(QWidget):
     def _create_monte_carlo_group(self) -> QGroupBox:
         """Create Monte Carlo parameters group."""
         group = QGroupBox("Monte Carlo Parameters")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QFormLayout(group)
         
         self.n_sims_spin = QSpinBox()
@@ -200,7 +185,7 @@ class ConfigScreen(QWidget):
         
         # Show portfolio info
         info_label = QLabel("Portfolio: 4 assets, correlated geometric Brownian motion")
-        info_label.setStyleSheet("color: #666; font-size: 11px;")
+        info_label.setProperty("role", "muted")
         layout.addRow("", info_label)
         
         return group
@@ -208,12 +193,11 @@ class ConfigScreen(QWidget):
     def _create_modes_group(self) -> QGroupBox:
         """Create execution mode selection group."""
         group = QGroupBox("Execution Modes")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QVBoxLayout(group)
         
         desc = QLabel("Select one or more modes to run and compare:")
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: #666; margin-bottom: 8px;")
+        desc.setProperty("role", "muted")
         layout.addWidget(desc)
         
         modes_layout = QHBoxLayout()
@@ -245,7 +229,6 @@ class ConfigScreen(QWidget):
     def _create_parallel_group(self) -> QGroupBox:
         """Create parallel execution parameters group."""
         group = QGroupBox("Parallel Parameters")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QFormLayout(group)
         
         self.workers_spin = QSpinBox()
@@ -280,7 +263,6 @@ class ConfigScreen(QWidget):
     def _create_run_group(self) -> QGroupBox:
         """Create run configuration group."""
         group = QGroupBox("Run Configuration")
-        group.setFont(QFont("", 10, QFont.Bold))
         layout = QFormLayout(group)
         
         self.repetitions_spin = QSpinBox()
@@ -344,7 +326,6 @@ class ConfigScreen(QWidget):
         self.browse_btn.setEnabled(is_csv)
         self.max_rows_spin.setEnabled(is_csv)
         
-        self.synthetic_radio.setEnabled(not is_csv)
         self.n_samples_spin.setEnabled(not is_csv)
         self.n_features_spin.setEnabled(not is_csv)
         self.n_clusters_spin.setEnabled(not is_csv)

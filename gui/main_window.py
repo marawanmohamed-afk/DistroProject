@@ -30,7 +30,7 @@ class AboutDialog(QDialog):
         
         title = QLabel("Distributed Computing Benchmark")
         title.setAlignment(Qt.AlignCenter)
-        title.setFont(title.font().pointSize(16))
+        title.setFont(QFont(title.font().family(), 16))
         layout.addWidget(title)
         
         info = QLabel("""
@@ -165,7 +165,8 @@ class MainWindow(QMainWindow):
         
         # Switch to monitor screen
         self.stacked.setCurrentWidget(self.monitor_screen)
-        self.monitor_screen.start_monitoring(self.selected_modes)
+        algorithm = config.get("algorithm", "kmeans")
+        self.monitor_screen.start_monitoring(self.selected_modes, algorithm)
         
         # Start experiment in background thread
         worker = self.experiment_runner.start(config)
@@ -227,9 +228,10 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_kill_worker(self):
         """Handle kill worker button."""
-        if self.experiment_runner.worker:
-            self.experiment_runner.worker._current_monitor.request_worker_kill()
-        self.statusbar.showMessage("Worker kill requested")
+        if self.experiment_runner.request_worker_kill():
+            self.statusbar.showMessage("Worker kill requested")
+        else:
+            self.statusbar.showMessage("Kill worker: no active distributed run")
     
     @Slot()
     def _on_back_to_config(self):
@@ -260,13 +262,12 @@ class MainWindow(QMainWindow):
 
 
 def main():
-    """Application entry point."""
+    """Application entry point (kept for backward compatibility; theme applied in root main.py)."""
     from PySide6.QtWidgets import QApplication
     
     app = QApplication(sys.argv)
     app.setApplicationName("Distributed Computing Benchmark")
     app.setOrganizationName("DistroProject")
-    app.setStyle("Fusion")
     
     window = MainWindow()
     window.show()

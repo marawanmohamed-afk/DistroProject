@@ -304,3 +304,10 @@ class ExperimentRunner:
     
     def is_running(self) -> bool:
         return self.thread is not None and self.thread.isRunning()
+
+    def request_worker_kill(self) -> bool:
+        """Delegate kill request to worker's monitor. Returns True if request was sent."""
+        if self.worker and self.worker._current_monitor:
+            self.worker._current_monitor.request_worker_kill()
+            return True
+        return False

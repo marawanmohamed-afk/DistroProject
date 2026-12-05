@@ -8,6 +8,7 @@ from gui.screen_monitor import MonitorScreen
 from gui.screen_results import ResultsScreen
 from gui.workers import ExperimentWorker, ExperimentRunner
 from gui.chart_widgets import MatplotlibCanvas, ChartWidget, ChartTabWidget
+from gui.theme import apply_theme, get_token, get_system_fixed_font, TOKENS
 
 __all__ = [
     "MainWindow",
@@ -20,4 +21,8 @@ __all__ = [
     "MatplotlibCanvas",
     "ChartWidget",
     "ChartTabWidget",
+    "apply_theme",
+    "get_token",
+    "get_system_fixed_font",
+    "TOKENS",
 ]

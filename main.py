@@ -3,12 +3,16 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from gui.main_window import MainWindow
+from gui.theme import apply_theme
 
 
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Distributed Computing Benchmark")
     app.setOrganizationName("DistroProject")
+    
+    # Apply forced light theme (Fusion + palette + QSS)
+    apply_theme(app)
     
     window = MainWindow()
     window.show()
