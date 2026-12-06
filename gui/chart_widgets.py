@@ -72,6 +72,8 @@ def apply_chart_theme(fig: Figure) -> Figure:
             legend.get_frame().set_edgecolor(border)
             for txt in legend.get_texts():
                 txt.set_color(text_color)
+                txt.set_fontsize(8.5)
+            legend.get_frame().set_alpha(0.85)
 
     if fig._suptitle:
         fig._suptitle.set_color(text_color)
@@ -84,10 +86,33 @@ class MatplotlibCanvas(FigureCanvas):
 
     def __init__(self, parent=None, figsize=(7, 4), dpi=100):
         self.fig = Figure(figsize=figsize, dpi=dpi, facecolor=TOKENS["surface"])
+        self._base_dpi = dpi
         super().__init__(self.fig)
         self.setParent(parent)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumSize(200, 150)
         self.updateGeometry()
+   
+    def _sync_figure_size(self, fig: Figure) -> None:
+        """Make `fig` exactly as large as this widget."""
+        ratio = float(getattr(self, "device_pixel_ratio", 1.0) or 1.0)
+        fig._original_dpi = self._base_dpi
+        fig.dpi = self._base_dpi * ratio
+        w = max(self.width(), 1) * ratio
+        h = max(self.height(), 1) * ratio
+        fig.set_size_inches(w / fig.dpi, h / fig.dpi, forward=False)
+
+    @staticmethod
+    def _relayout(fig: Figure) -> None:
+        """tight_layout already reserves room for a suptitle in recent matplotlib."""
+        try:
+            fig.tight_layout(pad=1.2)
+        except Exception:
+            pass
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._relayout(self.fig)
 
     def update_figure(self, new_fig: Figure) -> None:
         """Attach an externally created Figure cleanly and apply dark navy theme."""
@@ -95,9 +120,14 @@ class MatplotlibCanvas(FigureCanvas):
         old_fig = self.fig
         self.fig = new_fig
         self.figure = new_fig
+        self._sync_figure_size(new_fig)
+        self._relayout(new_fig)
         new_fig.set_canvas(self)
         try:
-            new_fig.tight_layout(pad=1.2)
+            if new_fig._suptitle is not None:
+                new_fig.tight_layout(rect=(0, 0, 1, 0.80), pad=1.4)
+            else:
+                new_fig.tight_layout(pad=1.2)
         except Exception:
             pass
         self.draw_idle()
@@ -112,10 +142,7 @@ class MatplotlibCanvas(FigureCanvas):
         self.fig.clear()
         self.fig.set_facecolor(TOKENS["surface"])
         draw_fn(self.fig)
-        try:
-            self.fig.tight_layout(pad=1.2)
-        except Exception:
-            pass
+        self._relayout(self.fig)
         self.draw_idle()
 
     def clear(self) -> None:

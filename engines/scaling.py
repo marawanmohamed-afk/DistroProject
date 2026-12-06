@@ -186,7 +186,7 @@ def plot_scaling(records, group_key=None):
     group_key, rows = compute_scaling(records, group_key)
     workload, chunk, sched, lb = group_key
 
-    fig = Figure(figsize=(12, 5))
+    fig = Figure(figsize=(10, 4.5), dpi=100)
     ax_s, ax_e = fig.subplots(1, 2)
 
     all_workers = sorted({r["workers"] for r in rows})
@@ -221,7 +221,7 @@ def plot_scaling(records, group_key=None):
         f"{workload_label(workload)} | chunk {_fmt_int(chunk)} | {_sched_label(sched, lb)}\n"
         f"T(1) = {rows[0]['baseline']:.3f}s ({kind}); each point = mean of repeated runs",
         fontsize=10)
-    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    fig.tight_layout(rect=(0, 0, 1, 0.92),pad=1.5)
     return fig
 
 

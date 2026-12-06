@@ -1,0 +1,282 @@
+[
+  {
+    "algorithm": "kmeans",
+    "chunk_size": null,
+    "comm_overhead": null,
+    "completed_tasks": 4,
+    "correctness": {
+      "matches_reference": null,
+      "matches_sequential": true,
+      "max_abs_diff": 0.0
+    },
+    "dataset": {
+      "n_features": 2,
+      "n_samples": 1000,
+      "source": "synthetic"
+    },
+    "events": [],
+    "execution_mode": "sequential",
+    "execution_time": 0.0044,
+    "failed_tasks": 0,
+    "iterations": 4,
+    "load_balanced": false,
+    "params": {
+      "chunk_size_used": 1000,
+      "imbalance_ratio": 0.0,
+      "k": 3,
+      "max_iter": 100,
+      "n_chunks": 1,
+      "startup_time": 0.0,
+      "tol": 0.0001
+    },
+    "performance": {
+      "cpu_percent_avg": null,
+      "efficiency": 1.0,
+      "peak_memory_mb": null,
+      "speedup": 1.0
+    },
+    "repetition": 1,
+    "scheduling": null,
+    "seed": 42,
+    "stats": {
+      "centers": [
+        [
+          6.385343394117758,
+          3.535805832769176
+        ],
+        [
+          4.942923463389273,
+          -1.128159253207486
+        ],
+        [
+          -7.377239312209899,
+          8.422556551756212
+        ]
+      ],
+      "inertia": 2039.33070114126
+    },
+    "status": "ok",
+    "task_times": [
+      {
+        "end": 0.0008,
+        "start": 0.0,
+        "status": "ok",
+        "task_id": 0,
+        "worker_id": "pid-20168"
+      },
+      {
+        "end": 0.0019,
+        "start": 0.0013,
+        "status": "ok",
+        "task_id": 1,
+        "worker_id": "pid-20168"
+      },
+      {
+        "end": 0.0029,
+        "start": 0.0023,
+        "status": "ok",
+        "task_id": 2,
+        "worker_id": "pid-20168"
+      },
+      {
+        "end": 0.0039,
+        "start": 0.0033,
+        "status": "ok",
+        "task_id": 3,
+        "worker_id": "pid-20168"
+      }
+    ],
+    "worker_times": {
+      "pid-20168": 0.0026
+    },
+    "workers": 1
+  },
+  {
+    "algorithm": "kmeans",
+    "chunk_size": 1000,
+    "comm_overhead": 2.6441,
+    "completed_tasks": 4,
+    "correctness": {
+      "matches_reference": null,
+      "matches_sequential": true,
+      "max_abs_diff": 0.0
+    },
+    "dataset": {
+      "n_features": 2,
+      "n_samples": 1000,
+      "source": "synthetic"
+    },
+    "events": [],
+    "execution_mode": "multicore",
+    "execution_time": 2.6463,
+    "failed_tasks": 0,
+    "iterations": 4,
+    "load_balanced": false,
+    "params": {
+      "imbalance_ratio": 0.0,
+      "k": 3,
+      "max_iter": 100,
+      "n_chunks": 1,
+      "startup_time": 2.5928,
+      "tol": 0.0001
+    },
+    "performance": {
+      "cpu_percent_avg": null,
+      "efficiency": 0.0017,
+      "peak_memory_mb": null,
+      "speedup": 0.0017
+    },
+    "repetition": 1,
+    "scheduling": "dynamic",
+    "seed": 42,
+    "stats": {
+      "centers": [
+        [
+          6.385343394117758,
+          3.535805832769176
+        ],
+        [
+          4.942923463389273,
+          -1.128159253207486
+        ],
+        [
+          -7.377239312209899,
+          8.422556551756212
+        ]
+      ],
+      "inertia": 2039.33070114126
+    },
+    "status": "ok",
+    "task_times": [
+      {
+        "end": 2.602,
+        "start": 2.6012,
+        "status": "ok",
+        "task_id": 0,
+        "worker_id": "pid-13404"
+      },
+      {
+        "end": 2.604,
+        "start": 2.6035,
+        "status": "ok",
+        "task_id": 1,
+        "worker_id": "pid-13404"
+      },
+      {
+        "end": 2.6082,
+        "start": 2.6077,
+        "status": "ok",
+        "task_id": 2,
+        "worker_id": "pid-13404"
+      },
+      {
+        "end": 2.6098,
+        "start": 2.6094,
+        "status": "ok",
+        "task_id": 3,
+        "worker_id": "pid-13404"
+      }
+    ],
+    "worker_times": {
+      "pid-13404": 0.0022
+    },
+    "workers": 1
+  },
+  {
+    "algorithm": "kmeans",
+    "chunk_size": 1000,
+    "comm_overhead": 5.8803,
+    "completed_tasks": 4,
+    "correctness": {
+      "matches_reference": null,
+      "matches_sequential": true,
+      "max_abs_diff": 0.0
+    },
+    "dataset": {
+      "n_features": 2,
+      "n_samples": 1000,
+      "source": "synthetic"
+    },
+    "events": [],
+    "execution_mode": "distributed",
+    "execution_time": 5.8825,
+    "failed_tasks": 0,
+    "iterations": 4,
+    "load_balanced": false,
+    "params": {
+      "combine_time": 0.0005,
+      "computation_time": 0.025,
+      "imbalance_ratio": 0.0,
+      "k": 3,
+      "max_iter": 100,
+      "n_chunks": 1,
+      "prefetch": 1,
+      "replication_time": 0.0,
+      "scatter_time": 0.0,
+      "startup_time": 5.3625,
+      "task_creation_time": 0.0145,
+      "tol": 0.0001
+    },
+    "performance": {
+      "cpu_percent_avg": null,
+      "efficiency": 0.0007,
+      "peak_memory_mb": null,
+      "speedup": 0.0007
+    },
+    "repetition": 1,
+    "scheduling": "dynamic",
+    "seed": 42,
+    "stats": {
+      "centers": [
+        [
+          6.385343394117758,
+          3.535805832769176
+        ],
+        [
+          4.942923463389273,
+          -1.128159253207486
+        ],
+        [
+          -7.377239312209899,
+          8.422556551756212
+        ]
+      ],
+      "inertia": 2039.33070114126
+    },
+    "status": "ok",
+    "task_times": [
+      {
+        "end": 5.3857,
+        "start": 5.3845,
+        "status": "ok",
+        "task_id": 0,
+        "worker_id": "pid-16620"
+      },
+      {
+        "end": 5.4405,
+        "start": 5.4402,
+        "status": "ok",
+        "task_id": 1,
+        "worker_id": "pid-16620"
+      },
+      {
+        "end": 5.4714,
+        "start": 5.471,
+        "status": "ok",
+        "task_id": 2,
+        "worker_id": "pid-16620"
+      },
+      {
+        "end": 5.5034,
+        "start": 5.5031,
+        "status": "ok",
+        "task_id": 3,
+        "worker_id": "pid-16620"
+      }
+    ],
+    "worker_times": {
+      "pid-16620": 0.0022
+    },
+    "workers": 1
+  }
+]

@@ -67,9 +67,18 @@ class ResultsScreen(QWidget):
         self._setup_ui()
 
     def _setup_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        outer.addWidget(scroll)
+
+        container = QWidget()
+        layout = QVBoxLayout(container)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
+        scroll.setWidget(container)
 
         # Header + Export toolbar
         actions = QWidget()
@@ -125,6 +134,7 @@ class ResultsScreen(QWidget):
 
         # Sub-tabs for Output, Charts, Workers & Faults, Raw Summary
         self.tabs = QTabWidget()
+        self.tabs.setMinimumHeight(600)
         layout.addWidget(self.tabs, 1)
 
         self.output_tab = self._create_output_tab()
