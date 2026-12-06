@@ -1,468 +1,574 @@
 """
-Screen 1: Configure & Run
-Allows user to configure algorithm, dataset, execution modes, and parameters.
+Experiment Configuration Screen.
+Supports algorithm-specific dynamic parameters (K-Means & Monte Carlo),
+all 3 execution modes (Sequential, Multiprocessing, Dask Distributed),
+scheduling/load-balancing, live ConfigurationValidator feedback,
+configuration summary, and reset controls.
 """
-import os
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List
 
+import psutil
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox,
-    QFormLayout, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
-    QRadioButton, QButtonGroup, QPushButton, QLabel, QLineEdit,
-    QFileDialog, QMessageBox, QFrame, QSizePolicy
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSpinBox,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QFont
+
+from core.algorithm_factory import AlgorithmFactory
+from core.validator import ConfigurationValidator
+from gui.theme import TOKENS, get_system_fixed_font
+from gui.widgets import CardFrame, StatusBadge, make_screen_header
 
 
 class ConfigScreen(QWidget):
-    """Configuration screen for experiment setup."""
-    
-    # Signal emitted when user clicks Start with valid config
+    """Interactive experiment configuration screen."""
+
     start_experiment = Signal(dict)
-    
+    stop_experiment = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._running = False
         self._setup_ui()
         self._connect_signals()
-        self._on_algorithm_changed()
-    
-    def _setup_ui(self):
-        """Build the UI layout."""
+        self.reset_defaults()
+
+    def _setup_ui(self) -> None:
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 10)
-        main_layout.setSpacing(10)
-        
-        # Scroll area for form
+        main_layout.setContentsMargins(20, 18, 20, 16)
+        main_layout.setSpacing(12)
+
+        main_layout.addWidget(
+            make_screen_header(
+                "Experiment Configuration",
+                "Configure computational parameters, execution engines, scheduling strategy, and fault-tolerance options.",
+            )
+        )
+
+        splitter = QSplitter(Qt.Horizontal)
+        main_layout.addWidget(splitter, 1)
+
+        # Left side: Scrollable parameter form
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        
-        form_widget = QWidget()
-        self.form_layout = QVBoxLayout(form_widget)
-        self.form_layout.setSpacing(15)
-        self.form_layout.setAlignment(Qt.AlignTop)
-        
-        scroll.setWidget(form_widget)
-        main_layout.addWidget(scroll, 1)
-        
-        # ===== Algorithm Selection =====
+        form_container = QWidget()
+        self.form_layout = QVBoxLayout(form_container)
+        self.form_layout.setContentsMargins(0, 0, 10, 0)
+        self.form_layout.setSpacing(12)
+        scroll.setWidget(form_container)
+        splitter.addWidget(scroll)
+
         self.algorithm_group = self._create_algorithm_group()
         self.form_layout.addWidget(self.algorithm_group)
-        
-        # ===== Dataset Configuration (K-Means) =====
-        self.dataset_group = self._create_dataset_group()
-        self.form_layout.addWidget(self.dataset_group)
-        
-        # ===== Monte Carlo Parameters =====
+
+        self.kmeans_group = self._create_kmeans_group()
+        self.form_layout.addWidget(self.kmeans_group)
+
         self.mc_group = self._create_monte_carlo_group()
         self.form_layout.addWidget(self.mc_group)
-        
-        # ===== Execution Modes =====
+
         self.modes_group = self._create_modes_group()
         self.form_layout.addWidget(self.modes_group)
-        
-        # ===== Parallel Parameters =====
+
         self.parallel_group = self._create_parallel_group()
         self.form_layout.addWidget(self.parallel_group)
-        
-        # ===== Run Configuration =====
+
         self.run_group = self._create_run_group()
         self.form_layout.addWidget(self.run_group)
-        
-        # ===== Action Buttons (footer outside scroll) =====
-        self.button_layout = QHBoxLayout()
-        self.button_layout.addStretch()
-        
+        self.form_layout.addStretch()
+
+        # Right side: Live Configuration Summary & Validation
+        right_panel = QWidget()
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(8, 0, 0, 0)
+        right_layout.setSpacing(12)
+
+        summary_card = CardFrame("card")
+        s_layout = QVBoxLayout(summary_card)
+        s_layout.setContentsMargins(16, 16, 16, 16)
+        s_layout.setSpacing(10)
+
+        hdr_row = QHBoxLayout()
+        hdr_lbl = QLabel("Configuration Summary")
+        hdr_lbl.setProperty("role", "section")
+        hdr_row.addWidget(hdr_lbl)
+        hdr_row.addStretch()
+        self.valid_badge = StatusBadge("Valid", "success")
+        hdr_row.addWidget(self.valid_badge)
+        s_layout.addLayout(hdr_row)
+
+        self.summary_label = QLabel("")
+        self.summary_label.setFont(get_system_fixed_font())
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet(
+            f"background-color: {TOKENS['surface_alt']}; border: 1px solid {TOKENS['border']}; "
+            "border-radius: 8px; padding: 12px; line-height: 1.5;"
+        )
+        s_layout.addWidget(self.summary_label)
+
+        self.validation_label = QLabel("")
+        self.validation_label.setWordWrap(True)
+        s_layout.addWidget(self.validation_label)
+
+        right_layout.addWidget(summary_card)
+
+        # Quick presets card
+        preset_card = CardFrame("card")
+        p_layout = QVBoxLayout(preset_card)
+        p_layout.setContentsMargins(16, 14, 16, 14)
+        p_layout.setSpacing(8)
+        p_hdr = QLabel("Quick Execution Presets")
+        p_hdr.setProperty("role", "section")
+        p_layout.addWidget(p_hdr)
+
+        self.btn_preset_compare = QPushButton("Benchmark All 3 Modes (Seq + Multicore + Dask)")
+        self.btn_preset_compare.clicked.connect(self._preset_all_modes)
+        p_layout.addWidget(self.btn_preset_compare)
+
+        self.btn_preset_ft = QPushButton("Dask Fault Tolerance Demo (Kill Worker @ 0.5s)")
+        self.btn_preset_ft.clicked.connect(self._preset_fault_tolerance)
+        p_layout.addWidget(self.btn_preset_ft)
+
+        right_layout.addWidget(preset_card)
+        right_layout.addStretch()
+
+        splitter.addWidget(right_panel)
+        splitter.setSizes([640, 360])
+
+        # Bottom action bar
+        footer = QHBoxLayout()
+        self.reset_btn = QPushButton("Reset Configuration")
+        self.reset_btn.setMinimumHeight(40)
+        footer.addWidget(self.reset_btn)
+
+        footer.addStretch()
+
         self.start_btn = QPushButton("Start Experiment")
-        self.start_btn.setMinimumHeight(40)
-        self.start_btn.setMinimumWidth(180)
+        self.start_btn.setMinimumHeight(42)
+        self.start_btn.setMinimumWidth(200)
         self.start_btn.setProperty("role", "primary")
-        self.button_layout.addWidget(self.start_btn)
-        
-        main_layout.addLayout(self.button_layout)
-        
-        # Initialize parallel params state after all widgets created
-        self._update_parallel_enabled()
-    
+
+        self.stop_btn = QPushButton("Stop Experiment")
+        self.stop_btn.setMinimumHeight(42)
+        self.stop_btn.setMinimumWidth(160)
+        self.stop_btn.setProperty("role", "destructive")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setToolTip("Stop the running experiment (enabled only while one is running).")
+
+        footer.addWidget(self.stop_btn)
+        footer.addWidget(self.start_btn)
+        main_layout.addLayout(footer)
+
     def _create_algorithm_group(self) -> QGroupBox:
-        """Create algorithm selection group."""
-        group = QGroupBox("Algorithm")
+        group = QGroupBox("1. Computational Algorithm")
         layout = QFormLayout(group)
-        
         self.algorithm_combo = QComboBox()
-        self.algorithm_combo.addItems(["K-Means Clustering", "Monte Carlo Simulation"])
-        self.algorithm_combo.setToolTip("Select the computational problem to solve")
-        
-        layout.addRow("Problem:", self.algorithm_combo)
+        for spec in AlgorithmFactory.list_implemented():
+            self.algorithm_combo.addItem(spec.name, spec.id)
+        layout.addRow("Algorithm:", self.algorithm_combo)
         return group
-    
-    def _create_dataset_group(self) -> QGroupBox:
-        """Create dataset configuration group (K-Means)."""
-        group = QGroupBox("Dataset (K-Means)")
+
+    def _create_kmeans_group(self) -> QGroupBox:
+        group = QGroupBox("2. K-Means Clustering Parameters & Dataset")
         layout = QFormLayout(group)
-        
-        # Source selection
-        source_layout = QHBoxLayout()
-        self.dataset_source_group = QButtonGroup()
-        
-        self.synthetic_radio = QRadioButton("Generate Synthetic")
+
+        self.k_spin = QSpinBox()
+        self.k_spin.setRange(2, 100)
+        self.k_spin.setValue(4)
+        layout.addRow("Clusters (K):", self.k_spin)
+
+        self.max_iter_spin = QSpinBox()
+        self.max_iter_spin.setRange(1, 1000)
+        self.max_iter_spin.setValue(100)
+        layout.addRow("Max Iterations:", self.max_iter_spin)
+
+        self.tol_spin = QDoubleSpinBox()
+        self.tol_spin.setDecimals(6)
+        self.tol_spin.setRange(1e-6, 1.0)
+        self.tol_spin.setSingleStep(1e-4)
+        self.tol_spin.setValue(1e-4)
+        layout.addRow("Convergence Tol:", self.tol_spin)
+
+        source_row = QHBoxLayout()
+        self.dataset_source_group = QButtonGroup(self)
+        self.synthetic_radio = QRadioButton("Synthetic Gaussian Blobs")
+        self.load_radio = QRadioButton("Load Numeric CSV")
         self.synthetic_radio.setChecked(True)
         self.dataset_source_group.addButton(self.synthetic_radio)
-        source_layout.addWidget(self.synthetic_radio)
-        
-        self.load_radio = QRadioButton("Load from CSV")
         self.dataset_source_group.addButton(self.load_radio)
-        source_layout.addWidget(self.load_radio)
-        source_layout.addStretch()
-        
-        layout.addRow("Source:", source_layout)
-        
-        # Synthetic parameters
+        source_row.addWidget(self.synthetic_radio)
+        source_row.addWidget(self.load_radio)
+        source_row.addStretch()
+        layout.addRow("Dataset Source:", source_row)
+
         self.n_samples_spin = QSpinBox()
-        self.n_samples_spin.setRange(1000, 10_000_000)
-        self.n_samples_spin.setValue(100_000)
+        self.n_samples_spin.setRange(100, 10_000_000)
         self.n_samples_spin.setSingleStep(10_000)
-        self.n_samples_spin.setToolTip("Number of data points (10K - 1M recommended)")
+        self.n_samples_spin.setValue(100_000)
         layout.addRow("Samples:", self.n_samples_spin)
-        
+
         self.n_features_spin = QSpinBox()
-        self.n_features_spin.setRange(2, 20)
+        self.n_features_spin.setRange(1, 50)
         self.n_features_spin.setValue(2)
         layout.addRow("Features:", self.n_features_spin)
-        
-        self.n_clusters_spin = QSpinBox()
-        self.n_clusters_spin.setRange(2, 50)
-        self.n_clusters_spin.setValue(4)
-        layout.addRow("True Clusters:", self.n_clusters_spin)
-        
+
+        self.n_clusters_gen_spin = QSpinBox()
+        self.n_clusters_gen_spin.setRange(2, 100)
+        self.n_clusters_gen_spin.setValue(4)
+        layout.addRow("Synthetic Blobs:", self.n_clusters_gen_spin)
+
         self.spread_spin = QDoubleSpinBox()
-        self.spread_spin.setRange(0.1, 10.0)
-        self.spread_spin.setValue(1.0)
+        self.spread_spin.setRange(0.1, 20.0)
         self.spread_spin.setSingleStep(0.1)
-        layout.addRow("Spread:", self.spread_spin)
-        
+        self.spread_spin.setValue(1.0)
+        layout.addRow("Blob Spread:", self.spread_spin)
+
         self.separation_spin = QDoubleSpinBox()
-        self.separation_spin.setRange(1.0, 20.0)
-        self.separation_spin.setValue(6.0)
+        self.separation_spin.setRange(1.0, 50.0)
         self.separation_spin.setSingleStep(0.5)
-        layout.addRow("Separation:", self.separation_spin)
-        
-        # CSV load
-        csv_layout = QHBoxLayout()
+        self.separation_spin.setValue(6.0)
+        layout.addRow("Blob Separation:", self.separation_spin)
+
+        csv_row = QHBoxLayout()
         self.csv_path_edit = QLineEdit()
-        self.csv_path_edit.setPlaceholderText("Select CSV file...")
-        self.csv_path_edit.setEnabled(False)
-        csv_layout.addWidget(self.csv_path_edit)
-        
+        self.csv_path_edit.setPlaceholderText("Select a CSV file with numeric columns...")
         self.browse_btn = QPushButton("Browse...")
-        self.browse_btn.setEnabled(False)
-        self.browse_btn.clicked.connect(self._browse_csv)
-        csv_layout.addWidget(self.browse_btn)
-        
-        layout.addRow("CSV File:", csv_layout)
-        
+        csv_row.addWidget(self.csv_path_edit, 1)
+        csv_row.addWidget(self.browse_btn)
+        layout.addRow("CSV Path:", csv_row)
+
         self.max_rows_spin = QSpinBox()
         self.max_rows_spin.setRange(0, 10_000_000)
-        self.max_rows_spin.setValue(0)
         self.max_rows_spin.setSpecialValueText("All rows")
-        self.max_rows_spin.setEnabled(False)
-        layout.addRow("Max Rows:", self.max_rows_spin)
-        
+        self.max_rows_spin.setValue(0)
+        layout.addRow("Max CSV Rows:", self.max_rows_spin)
+
         return group
-    
+
     def _create_monte_carlo_group(self) -> QGroupBox:
-        """Create Monte Carlo parameters group."""
-        group = QGroupBox("Monte Carlo Parameters")
+        group = QGroupBox("2. Monte Carlo Simulation Parameters")
         layout = QFormLayout(group)
-        
+
         self.n_sims_spin = QSpinBox()
-        self.n_sims_spin.setRange(10_000, 50_000_000)
-        self.n_sims_spin.setValue(1_000_000)
+        self.n_sims_spin.setRange(1_000, 50_000_000)
         self.n_sims_spin.setSingleStep(100_000)
-        self.n_sims_spin.setToolTip("Number of simulations (100K - 10M recommended)")
+        self.n_sims_spin.setValue(1_000_000)
         layout.addRow("Simulations:", self.n_sims_spin)
-        
-        # Show portfolio info
-        info_label = QLabel("Portfolio: 4 assets, correlated geometric Brownian motion")
-        info_label.setProperty("role", "muted")
-        layout.addRow("", info_label)
-        
+
+        info = AlgorithmFactory.monte_carlo_model_info()
+        model_lbl = QLabel(
+            f"4-Asset Correlated GBM | Initial=${info['initial_value']:,.0f} | "
+            f"Weights={info['weights']} | Horizon={info['horizon']}y | "
+            f"VaR={int(info['confidence']*100)}% | CVaR={int(info['tail']*100)}%"
+        )
+        model_lbl.setProperty("role", "muted")
+        model_lbl.setWordWrap(True)
+        layout.addRow("Portfolio Model:", model_lbl)
         return group
-    
+
     def _create_modes_group(self) -> QGroupBox:
-        """Create execution mode selection group."""
-        group = QGroupBox("Execution Modes")
+        group = QGroupBox("3. Execution Modes")
         layout = QVBoxLayout(group)
-        
-        desc = QLabel("Select one or more modes to run and compare:")
-        desc.setWordWrap(True)
-        desc.setProperty("role", "muted")
-        layout.addWidget(desc)
-        
-        modes_layout = QHBoxLayout()
-        modes_layout.setSpacing(20)
-        
-        self.mode_checkboxes = {}
-        for mode_id, label, tooltip in [
-            ("sequential", "Sequential", "Single process, baseline reference"),
-            ("multicore", "Multi-core", "Python multiprocessing, multiple CPU processes"),
-            ("distributed", "Distributed", "Dask LocalCluster, distributed workers"),
+
+        hint = QLabel("Select one or more execution engines (selecting Sequential enables Speedup & Efficiency comparison):")
+        hint.setProperty("role", "muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        row = QHBoxLayout()
+        row.setSpacing(20)
+        self.mode_checkboxes: Dict[str, QCheckBox] = {}
+        for mode_id, label, tip in [
+            ("sequential", "Sequential", "Single-process T1 baseline"),
+            ("multicore", "Multiprocessing", "Python multiprocessing.Pool parallel workers"),
+            ("distributed", "Dask Distributed", "Dask LocalCluster distributed workers & fault tolerance"),
         ]:
             cb = QCheckBox(label)
-            cb.setToolTip(tooltip)
-            if mode_id == "sequential":
-                cb.setChecked(True)
+            cb.setToolTip(tip)
             self.mode_checkboxes[mode_id] = cb
-            modes_layout.addWidget(cb)
-        
-        modes_layout.addStretch()
-        layout.addLayout(modes_layout)
-        
-        # At least one mode required
-        self.mode_checkboxes["sequential"].toggled.connect(self._validate_modes)
-        self.mode_checkboxes["multicore"].toggled.connect(self._validate_modes)
-        self.mode_checkboxes["distributed"].toggled.connect(self._validate_modes)
-        
+            row.addWidget(cb)
+        row.addStretch()
+        layout.addLayout(row)
         return group
-    
+
     def _create_parallel_group(self) -> QGroupBox:
-        """Create parallel execution parameters group."""
-        group = QGroupBox("Parallel Parameters")
+        group = QGroupBox("4. Parallel Execution & Scheduling")
         layout = QFormLayout(group)
-        
+
+        default_workers = max(2, min(4, psutil.cpu_count(logical=True) or 4))
         self.workers_spin = QSpinBox()
         self.workers_spin.setRange(1, 64)
-        self.workers_spin.setValue(4)
-        self.workers_spin.setToolTip("Number of worker processes")
-        layout.addRow("Workers:", self.workers_spin)
-        
+        self.workers_spin.setValue(default_workers)
+        layout.addRow("Number of Workers:", self.workers_spin)
+
         self.chunk_size_spin = QSpinBox()
-        self.chunk_size_spin.setRange(100, 1_000_000)
+        self.chunk_size_spin.setRange(100, 10_000_000)
+        self.chunk_size_spin.setSingleStep(5_000)
         self.chunk_size_spin.setValue(10_000)
-        self.chunk_size_spin.setSingleStep(1000)
-        self.chunk_size_spin.setToolTip("Data points per task/chunk (100 - 100K)")
         layout.addRow("Chunk Size:", self.chunk_size_spin)
-        
+
         self.scheduling_combo = QComboBox()
-        self.scheduling_combo.addItems(["Dynamic", "Static", "Load Balanced"])
-        self.scheduling_combo.setCurrentText("Dynamic")
-        self.scheduling_combo.setToolTip(
-            "Static: pre-assign tasks to workers\n"
-            "Dynamic: workers pull tasks as they finish\n"
-            "Load Balanced: dynamic + largest tasks first"
-        )
-        layout.addRow("Scheduling:", self.scheduling_combo)
-        
-        self.load_balanced_check = QCheckBox("Enable Load Balancing")
-        self.load_balanced_check.setToolTip("Sort tasks by size (largest first) for better load distribution")
-        layout.addRow("", self.load_balanced_check)
-        
+        self.scheduling_combo.addItem("Dynamic", "dynamic")
+        self.scheduling_combo.addItem("Static", "static")
+        layout.addRow("Scheduling Strategy:", self.scheduling_combo)
+
+        self.load_balanced_check = QCheckBox("Enable Load Balancing (largest tasks first)")
+        layout.addRow("Load Balancing:", self.load_balanced_check)
+
         return group
-    
+
     def _create_run_group(self) -> QGroupBox:
-        """Create run configuration group."""
-        group = QGroupBox("Run Configuration")
+        group = QGroupBox("5. Experiment Control & Fault Tolerance")
         layout = QFormLayout(group)
-        
+
         self.repetitions_spin = QSpinBox()
         self.repetitions_spin.setRange(1, 10)
-        self.repetitions_spin.setValue(3)
-        self.repetitions_spin.setToolTip("Number of repetitions for averaging (min 3 for report)")
+        self.repetitions_spin.setValue(1)
         layout.addRow("Repetitions:", self.repetitions_spin)
-        
+
         self.seed_spin = QSpinBox()
-        self.seed_spin.setRange(0, 999999)
+        self.seed_spin.setRange(0, 999_999)
         self.seed_spin.setValue(42)
         layout.addRow("Random Seed:", self.seed_spin)
-        
-        # Fault tolerance options (distributed only)
+
         self.kill_after_spin = QDoubleSpinBox()
-        self.kill_after_spin.setRange(0, 60)
-        self.kill_after_spin.setValue(0)
-        self.kill_after_spin.setSuffix(" sec")
+        self.kill_after_spin.setRange(0.0, 120.0)
         self.kill_after_spin.setDecimals(1)
-        self.kill_after_spin.setToolTip("Kill a worker after N seconds (0 = disabled, distributed only)")
-        layout.addRow("Kill Worker After:", self.kill_after_spin)
-        
+        self.kill_after_spin.setSingleStep(0.5)
+        self.kill_after_spin.setSuffix(" s")
+        self.kill_after_spin.setSpecialValueText("Disabled (0.0 s)")
+        layout.addRow("Auto-Kill Dask Worker:", self.kill_after_spin)
+
         self.prefetch_spin = QSpinBox()
-        self.prefetch_spin.setRange(1, 10)
+        self.prefetch_spin.setRange(1, 16)
         self.prefetch_spin.setValue(1)
-        self.prefetch_spin.setToolTip("Task prefetch factor for dynamic scheduling (distributed)")
-        layout.addRow("Prefetch:", self.prefetch_spin)
-        
+        layout.addRow("Dask Prefetch Factor:", self.prefetch_spin)
+
         return group
-    
-    def _connect_signals(self):
-        """Connect UI signals."""
-        self.algorithm_combo.currentTextChanged.connect(self._on_algorithm_changed)
+
+    def _connect_signals(self) -> None:
+        self.algorithm_combo.currentIndexChanged.connect(self._on_algorithm_changed)
         self.dataset_source_group.buttonToggled.connect(self._on_dataset_source_changed)
         self.browse_btn.clicked.connect(self._browse_csv)
+        self.reset_btn.clicked.connect(self.reset_defaults)
         self.start_btn.clicked.connect(self._on_start_clicked)
-        
-        # Mode checkboxes affect parallel params
+        self.stop_btn.clicked.connect(self.stop_experiment.emit)
+
         for cb in self.mode_checkboxes.values():
-            cb.toggled.connect(self._update_parallel_enabled)
-    
-    def _on_algorithm_changed(self):
-        """Show/hide parameter groups based on algorithm."""
-        is_kmeans = self.algorithm_combo.currentIndex() == 0
-        
-        self.dataset_group.setVisible(is_kmeans)
-        self.mc_group.setVisible(not is_kmeans)
-        
-        # Adjust chunk size default based on algorithm
-        if is_kmeans:
-            self.chunk_size_spin.setValue(10_000)
-            self.chunk_size_spin.setMaximum(1_000_000)
+            cb.toggled.connect(self._on_any_change)
+
+        for widget in (
+            self.k_spin, self.max_iter_spin, self.tol_spin,
+            self.n_samples_spin, self.n_features_spin, self.n_clusters_gen_spin,
+            self.spread_spin, self.separation_spin, self.max_rows_spin,
+            self.n_sims_spin, self.workers_spin, self.chunk_size_spin,
+            self.repetitions_spin, self.seed_spin, self.kill_after_spin,
+            self.prefetch_spin,
+        ):
+            widget.valueChanged.connect(self._on_any_change)
+
+        self.csv_path_edit.textChanged.connect(self._on_any_change)
+        self.scheduling_combo.currentIndexChanged.connect(self._on_any_change)
+        self.load_balanced_check.toggled.connect(self._on_any_change)
+
+    def set_algorithm(self, algo_id: str) -> None:
+        idx = self.algorithm_combo.findData(algo_id)
+        if idx >= 0:
+            self.algorithm_combo.setCurrentIndex(idx)
+
+    def reset_defaults(self) -> None:
+        algo_id = self.algorithm_combo.currentData() or "kmeans"
+        self.k_spin.setValue(4)
+        self.max_iter_spin.setValue(100)
+        self.tol_spin.setValue(1e-4)
+        self.synthetic_radio.setChecked(True)
+        self.n_samples_spin.setValue(100_000)
+        self.n_features_spin.setValue(2)
+        self.n_clusters_gen_spin.setValue(4)
+        self.spread_spin.setValue(1.0)
+        self.separation_spin.setValue(6.0)
+        self.csv_path_edit.clear()
+        self.max_rows_spin.setValue(0)
+        self.n_sims_spin.setValue(1_000_000)
+
+        self.mode_checkboxes["sequential"].setChecked(True)
+        self.mode_checkboxes["multicore"].setChecked(True)
+        self.mode_checkboxes["distributed"].setChecked(False)
+
+        self.workers_spin.setValue(max(2, min(4, psutil.cpu_count(logical=True) or 4)))
+        self.chunk_size_spin.setValue(10_000 if algo_id == "kmeans" else 100_000)
+        self.scheduling_combo.setCurrentIndex(0)
+        self.load_balanced_check.setChecked(False)
+        self.repetitions_spin.setValue(1)
+        self.seed_spin.setValue(42)
+        self.kill_after_spin.setValue(0.0)
+        self.prefetch_spin.setValue(1)
+        self._on_algorithm_changed()
+        self._on_dataset_source_changed()
+        self._on_any_change()
+
+    def _preset_all_modes(self) -> None:
+        for cb in self.mode_checkboxes.values():
+            cb.setChecked(True)
+        self.kill_after_spin.setValue(0.0)
+        self._on_any_change()
+
+    def _preset_fault_tolerance(self) -> None:
+        self.mode_checkboxes["sequential"].setChecked(False)
+        self.mode_checkboxes["multicore"].setChecked(False)
+        self.mode_checkboxes["distributed"].setChecked(True)
+        if self.workers_spin.value() < 2:
+            self.workers_spin.setValue(2)
+        self.kill_after_spin.setValue(0.5)
+        if self.algorithm_combo.currentData() == "monte_carlo":
+            self.n_sims_spin.setValue(2_000_000)
+            self.chunk_size_spin.setValue(50_000)
         else:
+            self.n_samples_spin.setValue(150_000)
+            self.chunk_size_spin.setValue(10_000)
+        self._on_any_change()
+
+    def _on_algorithm_changed(self) -> None:
+        algo_id = self.algorithm_combo.currentData()
+        is_km = algo_id == "kmeans"
+        self.kmeans_group.setVisible(is_km)
+        self.mc_group.setVisible(not is_km)
+        if is_km and self.chunk_size_spin.value() == 100_000:
+            self.chunk_size_spin.setValue(10_000)
+        elif not is_km and self.chunk_size_spin.value() == 10_000:
             self.chunk_size_spin.setValue(100_000)
-            self.chunk_size_spin.setMaximum(10_000_000)
-    
-    def _on_dataset_source_changed(self, button, checked):
-        """Enable/disable CSV controls."""
-        is_csv = button == self.load_radio and checked
+        self._on_any_change()
+
+    def _on_dataset_source_changed(self, *_args) -> None:
+        is_csv = self.load_radio.isChecked()
         self.csv_path_edit.setEnabled(is_csv)
         self.browse_btn.setEnabled(is_csv)
         self.max_rows_spin.setEnabled(is_csv)
-        
-        self.n_samples_spin.setEnabled(not is_csv)
-        self.n_features_spin.setEnabled(not is_csv)
-        self.n_clusters_spin.setEnabled(not is_csv)
-        self.spread_spin.setEnabled(not is_csv)
-        self.separation_spin.setEnabled(not is_csv)
-    
-    def _browse_csv(self):
-        """Open file dialog for CSV selection."""
+        for w in (
+            self.n_samples_spin, self.n_features_spin,
+            self.n_clusters_gen_spin, self.spread_spin, self.separation_spin,
+        ):
+            w.setEnabled(not is_csv)
+        self._on_any_change()
+
+    def _browse_csv(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Select Dataset CSV", "", "CSV Files (*.csv);;All Files (*)"
         )
         if path:
             self.csv_path_edit.setText(path)
-    
-    def _validate_modes(self):
-        """Ensure at least one mode is selected."""
-        any_checked = any(cb.isChecked() for cb in self.mode_checkboxes.values())
-        self.start_btn.setEnabled(any_checked)
-        self._update_parallel_enabled()
-    
-    def _update_parallel_enabled(self):
-        """Enable parallel params only if multicore or distributed selected."""
+
+    def _on_any_change(self, *_args) -> None:
         parallel_needed = (
-            self.mode_checkboxes["multicore"].isChecked() or
-            self.mode_checkboxes["distributed"].isChecked()
+            self.mode_checkboxes["multicore"].isChecked()
+            or self.mode_checkboxes["distributed"].isChecked()
         )
-        
+        dist_needed = self.mode_checkboxes["distributed"].isChecked()
+
         self.workers_spin.setEnabled(parallel_needed)
-        self.chunk_size_spin.setEnabled(parallel_needed)
         self.scheduling_combo.setEnabled(parallel_needed)
         self.load_balanced_check.setEnabled(parallel_needed)
-        
-        # Guard against attributes not yet created during init
-        if hasattr(self, 'kill_after_spin'):
-            self.kill_after_spin.setEnabled(self.mode_checkboxes["distributed"].isChecked())
-        if hasattr(self, 'prefetch_spin'):
-            self.prefetch_spin.setEnabled(self.mode_checkboxes["distributed"].isChecked())
-    
-    def _on_start_clicked(self):
-        """Validate and emit start signal with config."""
-        config = self.get_config()
-        
-        # Validate
-        if not config["execution_modes"]:
-            QMessageBox.warning(self, "No Mode Selected", "Please select at least one execution mode.")
+        self.kill_after_spin.setEnabled(dist_needed)
+        self.prefetch_spin.setEnabled(dist_needed)
+
+        cfg = self.get_config()
+        val = ConfigurationValidator.validate(cfg)
+        self.summary_label.setText("\n".join(val.summary_lines))
+
+        if not val.is_valid:
+            self.valid_badge.set_level("Invalid", "danger")
+            msgs = [f"• {e}" for e in val.errors] + [f"! {w}" for w in val.warnings]
+            self.validation_label.setStyleSheet(f"color: {TOKENS['danger']}; font-size: 12px;")
+            self.validation_label.setText("\n".join(msgs))
+            self.start_btn.setEnabled(False)
+        elif val.warnings:
+            self.valid_badge.set_level("Valid (Note)", "warning")
+            self.validation_label.setStyleSheet(f"color: {TOKENS['warning']}; font-size: 12px;")
+            self.validation_label.setText("\n".join(f"! {w}" for w in val.warnings))
+            self.start_btn.setEnabled(True)
+        else:
+            self.valid_badge.set_level("Ready", "success")
+            self.validation_label.setStyleSheet(f"color: {TOKENS['success']}; font-size: 12px;")
+            self.validation_label.setText("Configuration validated and ready to execute.")
+            self.start_btn.setEnabled(True)
+
+        if self._running:
+            self.start_btn.setEnabled(False)
+
+    def set_running(self, running: bool) -> None:
+        """Called by the main window: Stop is only usable while an experiment is running."""
+        self._running = bool(running)
+        self.stop_btn.setEnabled(self._running)
+        if self._running:
+            self.start_btn.setEnabled(False)
+        else:
+            self._on_any_change()
+
+    def _on_start_clicked(self) -> None:
+        cfg = self.get_config()
+        val = ConfigurationValidator.validate(cfg)
+        if not val.is_valid:
+            QMessageBox.warning(self, "Invalid Configuration", "\n".join(val.errors))
             return
-        
-        if config["algorithm"] == "kmeans" and config["dataset"]["source"] == "csv":
-            if not config["dataset"]["path"]:
-                QMessageBox.warning(self, "No CSV File", "Please select a CSV file for the dataset.")
-                return
-        
-        self.start_experiment.emit(config)
-    
+        self.start_experiment.emit(cfg)
+
     def get_config(self) -> Dict[str, Any]:
-        """Build configuration dictionary from UI state."""
-        # Algorithm
-        algorithm = "kmeans" if self.algorithm_combo.currentIndex() == 0 else "monte_carlo"
-        
-        # Dataset config
-        if algorithm == "kmeans":
+        algo_id = self.algorithm_combo.currentData() or "kmeans"
+        if algo_id == "kmeans":
             if self.synthetic_radio.isChecked():
-                dataset_config = {
+                dataset = {
                     "source": "synthetic",
                     "n_samples": self.n_samples_spin.value(),
                     "n_features": self.n_features_spin.value(),
-                    "n_clusters": self.n_clusters_spin.value(),
+                    "n_clusters": self.n_clusters_gen_spin.value(),
                     "spread": self.spread_spin.value(),
                     "separation": self.separation_spin.value(),
-                    "seed": self.seed_spin.value(),
                 }
             else:
-                dataset_config = {
+                dataset = {
                     "source": "csv",
-                    "path": self.csv_path_edit.text(),
+                    "path": self.csv_path_edit.text().strip(),
                     "max_rows": self.max_rows_spin.value() if self.max_rows_spin.value() > 0 else None,
                 }
         else:
-            dataset_config = {"source": "synthetic"}  # Monte Carlo doesn't use external data
-        
-        # Execution modes
-        execution_modes = [
-            mode_id for mode_id, cb in self.mode_checkboxes.items()
-            if cb.isChecked()
+            dataset = {"source": "synthetic"}
+
+        modes: List[str] = [
+            mode_id for mode_id, cb in self.mode_checkboxes.items() if cb.isChecked()
         ]
-        
+
         return {
-            "algorithm": algorithm,
-            "dataset": dataset_config,
-            "execution_modes": execution_modes,
-            "k": self.n_clusters_spin.value() if algorithm == "kmeans" else 4,
-            "n_sims": self.n_sims_spin.value() if algorithm == "monte_carlo" else 1_000_000,
+            "algorithm": algo_id,
+            "dataset": dataset,
+            "execution_modes": modes,
+            "k": self.k_spin.value(),
+            "max_iter": self.max_iter_spin.value(),
+            "tol": self.tol_spin.value(),
+            "n_sims": self.n_sims_spin.value(),
             "workers": self.workers_spin.value(),
             "chunk_size": self.chunk_size_spin.value(),
-            "scheduling": self.scheduling_combo.currentText().lower().replace(" ", "_"),
+            "scheduling": self.scheduling_combo.currentData() or "dynamic",
             "load_balanced": self.load_balanced_check.isChecked(),
             "repetitions": self.repetitions_spin.value(),
-            "repetition": 1,  # Will be incremented per run
             "seed": self.seed_spin.value(),
-            "max_iter": 100,
-            "tol": 1e-4,
             "kill_after": self.kill_after_spin.value() if self.kill_after_spin.value() > 0 else None,
             "prefetch": self.prefetch_spin.value(),
         }
-    
-    def set_config(self, config: Dict[str, Any]):
-        """Populate UI from configuration dictionary."""
-        # Algorithm
-        if config.get("algorithm") == "monte_carlo":
-            self.algorithm_combo.setCurrentIndex(1)
-        
-        # Dataset
-        dataset = config.get("dataset", {})
-        if dataset.get("source") == "csv":
-            self.load_radio.setChecked(True)
-            self.csv_path_edit.setText(dataset.get("path", ""))
-            self.max_rows_spin.setValue(dataset.get("max_rows", 0) or 0)
-        else:
-            self.synthetic_radio.setChecked(True)
-            self.n_samples_spin.setValue(dataset.get("n_samples", 100_000))
-            self.n_features_spin.setValue(dataset.get("n_features", 2))
-            self.n_clusters_spin.setValue(dataset.get("n_clusters", 4))
-            self.spread_spin.setValue(dataset.get("spread", 1.0))
-            self.separation_spin.setValue(dataset.get("separation", 6.0))
-        
-        # Execution modes
-        for mode_id, cb in self.mode_checkboxes.items():
-            cb.setChecked(mode_id in config.get("execution_modes", ["sequential"]))
-        
-        # Parallel params
-        self.workers_spin.setValue(config.get("workers", 4))
-        self.chunk_size_spin.setValue(config.get("chunk_size", 10_000))
-        self.scheduling_combo.setCurrentText(config.get("scheduling", "dynamic").replace("_", " ").title())
-        self.load_balanced_check.setChecked(config.get("load_balanced", False))
-        
-        # Run config
-        self.repetitions_spin.setValue(config.get("repetitions", 3))
-        self.seed_spin.setValue(config.get("seed", 42))
-        self.kill_after_spin.setValue(config.get("kill_after", 0) or 0)
-        self.prefetch_spin.setValue(config.get("prefetch", 1))
